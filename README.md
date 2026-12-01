@@ -1,22 +1,25 @@
 # radar_neuro
 Agregador de periódicos de alto impacto de neurologia, separado por especialidade.
 
-Aplicativo estático (PWA): basta publicar `index.html`, `sw.js`, `manifest.webmanifest` e os ícones no GitHub Pages. Todo o processamento ocorre no navegador.
+Aplicativo estático (PWA) hospedado no GitHub Pages.
 
-## Como funciona a sincronização
-1. **esearch** (um por periódico, campo `[ta]`): os 30 artigos mais recentes que entraram no PubMed na janela escolhida (`datetype=edat`).
-2. **efetch** em formato MEDLINE (lotes de 200 PMIDs): título, resumo, descritores MeSH, palavras-chave, tipo de publicação, DOI e datas. Se um lote falhar, o app recorre ao **esummary** (só título).
-3. **Classificação** em dois níveis (subespecialidade → grupo de doenças) usando título (peso maior), MeSH/palavras-chave e menções no resumo, mais o periódico de origem. Errata são descartadas.
+## De onde vêm os dados
+1. **Retrato gerado no servidor (caminho principal).** O workflow `.github/workflows/update-feed.yml` roda a cada 6 horas no GitHub Actions, executa `scripts/build-feed.js` (consulta o PubMed, classifica os artigos) e publica `feed.json` no ramo `data`. O app lê esse arquivo — de `raw.githubusercontent.com`, da cópia `data/feed.json` publicada junto com o site, ou do jsDelivr. Assim o app **não depende de o navegador alcançar o NCBI**, que é bloqueado em várias redes (hospitais, alguns provedores, extensões).
+2. **Sincronização direta (reserva).** Se não houver retrato ou ele tiver mais de 36 h, o app consulta o NCBI E-utilities direto do navegador, com limitador de taxa, novas tentativas e proxies CORS de reserva.
 
-Robustez de rede:
-- limitador de taxa global (3 req/s sem chave, 10 req/s com Chave NCBI), que desacelera sozinho ao receber HTTP 429;
-- novas tentativas com espera progressiva; troca automática para proxies CORS públicos quando a via direta falha, com "quarentena" das vias que não respondem;
-- a Chave NCBI nunca é enviada aos proxies;
-- falhas parciais não derrubam a sincronização (periódicos que falharam são tentados de novo e o aviso diz quais foram);
-- cache de 6 h por janela, que é invalidado automaticamente quando a lista de periódicos ou a taxonomia muda;
-- o service worker busca a página na rede primeiro, para que correções cheguem a quem já instalou o app.
+O retrato cobre 180 dias, com até 60 artigos mais recentes por periódico; as janelas de 30/60/90 dias são filtradas no aparelho pela data de entrada no PubMed, sem nova consulta.
 
-## Palavras-chave da taxonomia (`CHANNELS` em `index.html`)
+Para rodar o gerador manualmente: aba **Actions → Atualizar feed → Run workflow**, ou localmente `node scripts/build-feed.js`. Um segredo `NCBI_API_KEY` no repositório é opcional (acelera a geração).
+
+## Arquivos
+- `index.html` — interface; `core.js` — periódicos, taxonomia, classificação e acesso ao NCBI (compartilhado com o gerador);
+- `scripts/build-feed.js` — gerador do retrato; `data/feed.json` — cópia de reserva (atualizada semanalmente);
+- `sw.js`, `manifest.webmanifest`, ícones — PWA.
+
+## Classificação
+Dois níveis (subespecialidade → grupo de doenças), a partir do efetch em formato MEDLINE: título (peso maior), MeSH/palavras-chave e menções no resumo, mais o periódico de origem. Errata são descartadas.
+
+## Palavras-chave da taxonomia (`CHANNELS` em `core.js`)
 - `termo` → palavra inteira, sem diferenciar maiúsculas, aceitando plural (`seizure` casa com *seizures*; `neuropathy` com *neuropathies*);
 - `termo*` → radical (`epilep*` = epilepsy, epileptic…); `*termo` → sufixo (`*gepant` = atogepant, rimegepant);
 - `SIGLA` em maiúsculas → só casa em maiúsculas e como palavra isolada (`SMA` não casa com *small*).

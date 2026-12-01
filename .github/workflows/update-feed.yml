@@ -1,0 +1,63 @@
+name: Atualizar feed
+
+# Gera data/feed.json (artigos já classificados) a partir do PubMed e publica:
+#  - no ramo "data" (um único commit, sobrescrito a cada execução), lido pelo app;
+#  - em main/data/feed.json uma vez por semana, como cópia de reserva servida
+#    junto com o site (e para manter o agendamento ativo).
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["core.js", "scripts/build-feed.js", ".github/workflows/update-feed.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-feed
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Gerar feed
+        env:
+          NCBI_API_KEY: ${{ secrets.NCBI_API_KEY }}   # opcional
+        run: node scripts/build-feed.js out/feed.json
+
+      - name: Publicar no ramo data
+        run: |
+          set -e
+          mkdir pub && cp out/feed.json pub/feed.json
+          cd pub
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add feed.json
+          git commit -q -m "feed: $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
+
+      - name: Cópia semanal em main
+        run: |
+          set -e
+          # só às segundas (UTC) no agendamento; sempre em execuções manuais/push
+          if [ "${{ github.event_name }}" = "schedule" ] && { [ "$(date -u +%u)" != "1" ] || [ "$(date -u +%H)" -ge 6 ]; }; then
+            echo "Fora da janela semanal."; exit 0
+          fi
+          cp out/feed.json data/feed.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/feed.json
+          git diff --cached --quiet && exit 0
+          git commit -q -m "feed: cópia semanal [skip ci]"
+          git pull -q --rebase origin main
+          git push -q origin HEAD:main || echo "::warning::não foi possível gravar a cópia em main"

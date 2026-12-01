@@ -1,9 +1,10 @@
 /* Radar Neuro — service worker */
 // Troque a versão a cada mudança no app shell.
-const CACHE = "radar-neuro-v4";
+const CACHE = "radar-neuro-v5";
 const SHELL = [
   "./",
   "./index.html",
+  "./core.js",
   "./manifest.webmanifest",
   "./icon-192.png",
   "./icon-512.png"
@@ -39,23 +40,22 @@ self.addEventListener("fetch", e => {
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
-  // Cross-origin (NCBI E-utilities, proxies CORS, Google Fonts): direto pela rede.
+  // Cross-origin (dados no GitHub, NCBI, proxies, Google Fonts): direto pela rede.
   if (url.origin !== self.location.origin) return;
 
-  const isPage = req.mode === "navigate" || url.pathname.endsWith("/") || url.pathname.endsWith(".html");
-  if (isPage) {
-    // Página: rede primeiro (para que correções cheguem a quem já instalou o app);
-    // sem rede, usa a cópia salva.
+  if (/\.(png|webmanifest)$/.test(url.pathname)) {
+    // Ícones e manifest: cache primeiro, rede como reserva.
     e.respondWith(
-      fetch(req)
-        .then(res => putInCache(req, res))
-        .catch(() => caches.match(req).then(hit => hit || caches.match("./index.html")))
+      caches.match(req).then(hit => hit || fetch(req).then(res => putInCache(req, res)))
     );
     return;
   }
 
-  // Ícones e manifest: cache primeiro, rede como reserva.
+  // Página, core.js e data/feed.json: rede primeiro (para que correções e dados
+  // novos cheguem a quem já instalou o app); sem rede, usa a cópia salva.
   e.respondWith(
-    caches.match(req).then(hit => hit || fetch(req).then(res => putInCache(req, res)))
+    fetch(req)
+      .then(res => putInCache(req, res))
+      .catch(() => caches.match(req).then(hit => hit || (req.mode === "navigate" ? caches.match("./index.html") : Response.error())))
   );
 });
